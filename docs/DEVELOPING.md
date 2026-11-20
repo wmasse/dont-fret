@@ -67,7 +67,8 @@ cp /tmp/AppIcon.iconset/*.png Resources/Assets.xcassets/AppIcon.appiconset/   # 
 | Guitar body, microphones and room (synthesized impulse responses, calibration) | `Sources/App/Audio/Guitar/GuitarBody.swift` |
 | DSP: partitioned convolution, filters, limiter, oversampling | `Sources/App/Audio/Guitar/GuitarDSP.swift` |
 | Sound lab: offline rendering and measurement against studio recordings | `Tests/SoundLab.swift`, `scripts/soundlab/` |
-| Riffs & Solos: 18 riffs, solos, melodies and exercises with TAB, techniques, playback and mic practice | `Sources/App/Features/Riffs/Riffs.swift` |
+| Guitar 101: 15 lessons (pages with drawings, example sounds and mic checks, including an in-lesson tuner), lesson player, neck/TAB/hand drawings | `Sources/App/Features/Lessons/Lessons.swift`, `LessonView.swift` |
+| Riffs & Solos: 21 riffs, solos, melodies and exercises with TAB, techniques, playback and mic practice | `Sources/App/Features/Riffs/Riffs.swift` |
 | Studio: takes store, audio/video recorder, live mixer with effects, offline mixdown, video export | `Sources/App/Features/Studio/StudioEngine.swift` |
 | Studio pages: record panel, takes, editor with trim/layers/sound/export | `Sources/App/Features/Studio/StudioView.swift` |
 | Play Along / Wait Mode / Auto-Scroll sheet, section loops with auto speed-up | `Sources/App/Features/Play/Game.swift` |

@@ -343,6 +343,14 @@ struct ChangesView: View {
 
     private var pairKey: String { [a, b].sorted().joined(separator: "↔") }
 
+    /// A chord pair the daily challenge, a song page or the learning path asked for.
+    private func takePreset() {
+        guard let p = app.changesPreset else { return }
+        app.changesPreset = nil
+        a = p.0; b = p.1
+        if phase != .setup { stopAll(); phase = .setup }
+    }
+
     private var presets: [(String, String)] {
         switch progress.skill.rank {
         case 0, 1: return [("Em", "Am"), ("G", "C"), ("C", "D"), ("D", "A"), ("E", "A"), ("Am", "E"), ("G", "D"), ("D", "Em")]
@@ -355,6 +363,8 @@ struct ChangesView: View {
         Group {
             if phase == .setup { setup } else { session }
         }
+        .onAppear(perform: takePreset)
+        .onChange(of: app.changesPreset?.0) { _, _ in takePreset() }
         .onDisappear { stopAll() }
     }
 

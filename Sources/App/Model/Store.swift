@@ -54,13 +54,37 @@ enum SkillLevel: String, CaseIterable, Codable, Identifiable {
         switch self {
         case .brandNew:
             return [
-                PathStep(title: "Tune your guitar", detail: "Use the tuner to get all six strings in tune.", kind: .tune),
-                PathStep(title: "Learn Em and Am", detail: "Two easy shapes that sound great together.", kind: .chords(["Em", "Am"])),
-                PathStep(title: "Steady down-strums", detail: "One strum per beat with the metronome.", kind: .strum("downs")),
-                PathStep(title: "Play your first song", detail: "Em to Am in Wait Mode — no rush.", kind: .song("First Steps: Em to Am")),
-                PathStep(title: "Add E and A", detail: "The two-chord rock shapes.", kind: .chords(["E", "A"])),
-                PathStep(title: "G, C and D", detail: "The campfire trio unlocks hundreds of songs.", kind: .chords(["G", "C", "D"])),
-                PathStep(title: "Play Campfire Trio", detail: "Your first 3-chord song.", kind: .song("Campfire Trio")),
+                PathStep(title: "Meet your guitar", detail: "The parts, the six strings and how to hold it.", kind: .lesson("meet"), unit: "Getting started"),
+                PathStep(title: "Tuning your guitar", detail: "Find each peg and tune all six strings.", kind: .lesson("tuning"), unit: "Getting started"),
+                PathStep(title: "Your first notes", detail: "Pluck each open string. The app listens.", kind: .lesson("open-strings"), unit: "Getting started"),
+                PathStep(title: "Open-String Stomp", detail: "A first riff with no fretting at all.", kind: .riff("openstomp"), unit: "Getting started"),
+                PathStep(title: "Fretting a note", detail: "Finger numbers and pressing a string cleanly.", kind: .lesson("fretting"), unit: "Your fingers"),
+                PathStep(title: "Spider Walk", detail: "Wake up all four fingers, one fret each.", kind: .riff("spider"), unit: "Your fingers"),
+                PathStep(title: "Reading TAB", detail: "How guitar music is written down.", kind: .lesson("tab"), unit: "Your fingers"),
+                PathStep(title: "Ode to Joy", detail: "Your first melody, on two strings.", kind: .riff("odetojoy"), unit: "Your fingers"),
+                PathStep(title: "Reading chord diagrams", detail: "Dots, Xs and Os, and your first chord.", kind: .lesson("chord-diagrams"), unit: "First chords"),
+                PathStep(title: "Learn Em and Am", detail: "Two easy shapes that sound great together.", kind: .chords(["Em", "Am"]), unit: "First chords"),
+                PathStep(title: "Fixing buzzes", detail: "Why a string buzzes or goes dead, and the fix.", kind: .lesson("clean-chords"), unit: "First chords"),
+                PathStep(title: "Strumming basics", detail: "Hold the pick, strum, count to four.", kind: .lesson("strumming"), unit: "Rhythm"),
+                PathStep(title: "Steady down-strums", detail: "One strum per beat with the metronome.", kind: .strum("downs"), unit: "Rhythm"),
+                PathStep(title: "Playing a song", detail: "Wait Mode, Play Along, tempo and stars.", kind: .lesson("first-song"), unit: "Rhythm"),
+                PathStep(title: "Play your first song", detail: "Em to Am in Wait Mode. No rush.", kind: .song("First Steps: Em to Am"), unit: "Rhythm"),
+                PathStep(title: "Changing chords", detail: "The tricks that make switching quick.", kind: .lesson("changing"), unit: "Changing chords"),
+                PathStep(title: "Em ↔ Am changes", detail: "Switch 15 times in one minute.", kind: .changes("Em", "Am", 15), unit: "Changing chords"),
+                PathStep(title: "E and A", detail: "Em plus one finger, and three in a row.", kind: .lesson("e-and-a"), unit: "Changing chords"),
+                PathStep(title: "Practise E and A", detail: "Lock them in with the Chord Trainer.", kind: .chords(["E", "A"]), unit: "Changing chords"),
+                PathStep(title: "Two-Chord Rock", detail: "E and A with steady down-strums.", kind: .song("Two-Chord Rock"), unit: "Changing chords"),
+                PathStep(title: "The D chord", detail: "A small triangle, strummed on four strings.", kind: .lesson("d-chord"), unit: "Campfire chords"),
+                PathStep(title: "Practise D", detail: "Lock it in with the Chord Trainer.", kind: .chords(["D"]), unit: "Campfire chords"),
+                PathStep(title: "A to D Groove", detail: "Your first song with D.", kind: .song("A to D Groove"), unit: "Campfire chords"),
+                PathStep(title: "G and C", detail: "Two stretchier shapes, and an easy G.", kind: .lesson("g-and-c"), unit: "Campfire chords"),
+                PathStep(title: "Practise G and C", detail: "Lock them in with the Chord Trainer.", kind: .chords(["G", "C"]), unit: "Campfire chords"),
+                PathStep(title: "G ↔ C changes", detail: "Switch 12 times in one minute.", kind: .changes("G", "C", 12), unit: "Campfire chords"),
+                PathStep(title: "Down-up strumming", detail: "Up-strums, and the pendulum that never stops.", kind: .lesson("updown"), unit: "Campfire chords"),
+                PathStep(title: "Down-up eighths", detail: "Down on the beat, up in between.", kind: .strum("eighths"), unit: "Campfire chords"),
+                PathStep(title: "Play Campfire Trio", detail: "Your first 3-chord song.", kind: .song("Campfire Trio"), unit: "Campfire chords"),
+                PathStep(title: "Your first real song", detail: "Wild Thing: A, D and E. Wait Mode is fine.", kind: .song("Wild Thing"), unit: "Real songs"),
+                PathStep(title: "Practise like a pro", detail: "A 15-minute daily routine that works.", kind: .lesson("routine"), unit: "Real songs"),
             ]
         case .beginner:
             return [
@@ -101,10 +125,20 @@ enum SkillLevel: String, CaseIterable, Codable, Identifiable {
 }
 
 struct PathStep: Identifiable, Hashable {
-    enum Kind: Hashable { case chords([String]), song(String), strum(String), tune }
+    enum Kind: Hashable {
+        case chords([String]), song(String), strum(String), tune
+        /// A Guitar 101 lesson, by id.
+        case lesson(String)
+        /// A riff, melody or exercise from Riffs & Solos, by id.
+        case riff(String)
+        /// A 1-Minute Changes target: this many changes between two chords.
+        case changes(String, String, Int)
+    }
     var title: String
     var detail: String
     var kind: Kind
+    /// The part of the path this step belongs to, shown above its title.
+    var unit: String? = nil
     var id: String { title }
     var icon: String {
         switch kind {
@@ -112,6 +146,9 @@ struct PathStep: Identifiable, Hashable {
         case .song: return "music.note"
         case .strum: return "arrow.up.arrow.down"
         case .tune: return "tuningfork"
+        case .lesson: return "graduationcap.fill"
+        case .riff: return "bolt.horizontal.fill"
+        case .changes: return "arrow.left.arrow.right"
         }
     }
 }
@@ -249,6 +286,8 @@ struct ProgressData: Codable {
     var mySongs: [String] = []
     /// Songs the player took off My Songs, so finishing them again doesn't put them back.
     var mySongsRemoved: [String] = []
+    /// Guitar 101 lessons finished, by lesson id.
+    var lessons: [String: Date] = [:]
 }
 
 extension ProgressData {
@@ -259,6 +298,7 @@ extension ProgressData {
         customSongs = c.v(.customSongs, []); tunerUses = c.v(.tunerUses, 0); achievements = c.v(.achievements, [:])
         dailyDone = c.v(.dailyDone, []); loopSpeedUps = c.v(.loopSpeedUps, 0)
         mySongsRemoved = c.v(.mySongsRemoved, [])
+        lessons = c.v(.lessons, [:])
         // saves from before My Songs existed start with the songs you added and the ones you've finished
         mySongs = c.contains(.mySongs) ? c.v(.mySongs, []) : ProgressData.seedMySongs(custom: customSongs, records: songs)
     }
@@ -277,6 +317,7 @@ struct Achievement: Identifiable {
         Achievement(id: "three-stars", title: "Flawless", detail: "Get 3 stars on a song.", icon: "star.fill"),
         Achievement(id: "ten-songs", title: "Setlist", detail: "Play 10 different songs.", icon: "music.note.list"),
         Achievement(id: "riff", title: "Riff Raff", detail: "Finish a single-note riff.", icon: "waveform.path"),
+        Achievement(id: "guitar101", title: "Guitar 101 Graduate", detail: "Finish every Guitar 101 lesson.", icon: "graduationcap.fill"),
         Achievement(id: "full-speed", title: "Full Speed", detail: "2+ stars at 100% tempo or faster.", icon: "hare.fill"),
         Achievement(id: "loop-ramp", title: "Speed Builder", detail: "Speed up a looped section 3 times.", icon: "arrow.up.right.circle.fill"),
         Achievement(id: "streak-3", title: "On a Roll", detail: "Practise 3 days in a row.", icon: "flame"),
@@ -541,6 +582,20 @@ final class ProgressStore {
         checkAchievements()
     }
 
+    func recordLesson(_ lesson: Lesson) {
+        let first = data.lessons[lesson.id] == nil
+        if first {
+            data.lessons[lesson.id] = Date()
+            data.xp += 30
+        }
+        // tuning up in the lesson counts as using the tuner
+        if lesson.id == "tuning" { data.tunerUses += 1 }
+        toast(Toast(title: "Lesson complete: \(lesson.title)", subtitle: first ? "+30 XP · next step is on your Home page" : "Nice refresher.",
+                    icon: "graduationcap.fill"))
+        if data.lessons.count >= Lesson.all.count { unlock("guitar101") }
+        checkAchievements()
+    }
+
     func recordLoopSpeedUp() {
         data.loopSpeedUps += 1
         checkAchievements()
@@ -640,6 +695,12 @@ final class ProgressStore {
         case .song(let title): return (song(titled: title).flatMap { data.songs[$0.id]?.stars } ?? 0) >= 1
         case .strum(let id): return (data.strums[id] ?? 0) >= 70
         case .tune: return data.tunerUses > 0
+        case .lesson(let id): return data.lessons[id] != nil
+        case .riff(let id): return (data.songs["riff-" + id]?.stars ?? 0) >= 1
+        case .changes(let a, let b, let need): return (data.changes[[a, b].sorted().joined(separator: "↔")] ?? 0) >= need
         }
     }
+
+    /// The first step on your path you haven't finished yet.
+    var nextPathStep: PathStep? { skill.path.first { !isComplete($0) } }
 }

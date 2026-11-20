@@ -124,6 +124,25 @@ struct Riff: Identifiable, Hashable {
 
 enum RiffLibrary {
     static let all: [Riff] = [
+        // ——— first steps (used by the Brand New path) ———
+        Riff("openstomp", "Open-String Stomp", kind: .exercise, style: "First Steps", level: 1, bpm: 70, tone: .acoustic, unit: 1,
+             about: "Your very first riff: only the three thickest strings, played open. No fretting hand needed, so you can watch your pick.",
+             tips: ["The thickest string is low E (6th). The next one down is A (5th), then D (4th).",
+                    "Pick each string with a small down-stroke. Aim for that one string only.",
+                    "Count 1, 2, 3, 4 out loud: one note on every count."],
+             tab: "E0 E0 A0 E0 | E0 E0 D0 A0 | E0 E0 A0 E0 | D0 A0 E0:2"),
+        Riff("spider", "Spider Walk", kind: .exercise, style: "First Steps", level: 1, bpm: 60, tone: .acoustic, unit: 1,
+             about: "The classic finger warm-up: one finger per fret, frets 1 to 4, across every string and back. It builds strength and accuracy fast.",
+             tips: ["Finger 1 plays fret 1, finger 2 plays fret 2, and so on. Keep each finger over its own fret.",
+                    "Press with your fingertip just behind the metal fret wire, not on top of it.",
+                    "Slow and clean beats fast and buzzy. Do it once a day as a warm-up."],
+             tab: "E1 E2 E3 E4 | A1 A2 A3 A4 | D1 D2 D3 D4 | G1 G2 G3 G4 | B1 B2 B3 B4 | e1 e2 e3 e4 | e4 e3 e2 e1 | B4 B3 B2 B1 | G4 G3 G2 G1 | D4 D3 D2 D1 | A4 A3 A2 A1 | E4 E3 E2 E1"),
+        Riff("odetojoy", "Ode to Joy", kind: .melody, style: "Classical", level: 1, bpm: 90, tone: .acoustic, unit: 1,
+             about: "Beethoven's famous tune, on the two thinnest strings with only frets 0, 1 and 3. Everyone knows how it goes, so you'll hear any wrong note.",
+             tips: ["Fret 1 is always finger 1, fret 3 is always finger 3. Your hand never has to move.",
+                    "The B string's 3rd fret (D) and the open high e (E) sit right next to each other, so practise that jump on its own.",
+                    "Hum it as you play."],
+             tab: "e0 e0 e1 e3 | e3 e1 e0 B3 | B1 B1 B3 e0 | e0:1.5 B3:0.5 B3:2 | e0 e0 e1 e3 | e3 e1 e0 B3 | B1 B1 B3 e0 | B3:1.5 B1:0.5 B1:2"),
         Riff("gravel", "Gravel Road", kind: .riff, style: "Rock", level: 1, bpm: 100, tone: .drive,
              about: "A driving open-E rock riff: a power chord, two chugs, then a walk on the low strings.",
              tips: ["Rest the side of your picking hand on the strings by the bridge for the muted chugs (the PM notes).",
@@ -350,12 +369,23 @@ struct RiffLibraryView: View {
     private var songRiffs: [Song] { progress.allSongs.filter(\.hasRiff) }
 
     var body: some View {
-        if let open {
-            RiffDetailView(riff: open) { self.open = nil }
-                .id(open.id)
-        } else {
-            library
+        Group {
+            if let open {
+                RiffDetailView(riff: open) { self.open = nil }
+                    .id(open.id)
+            } else {
+                library
+            }
         }
+        .onAppear(perform: takePreset)
+        .onChange(of: app.riffPreset) { _, _ in takePreset() }
+    }
+
+    /// A riff the learning path asked to open.
+    private func takePreset() {
+        guard let id = app.riffPreset else { return }
+        app.riffPreset = nil
+        open = RiffLibrary.all.first { $0.id == id }
     }
 
     private var library: some View {

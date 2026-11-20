@@ -71,7 +71,7 @@ Search for any song and Don't Fret finds a chord chart for the **whole song** (v
 <td width="50%" valign="top">
 
 ### ⚡ Riffs & Solos
-18 riffs, solos, melodies and exercises in TAB, from *When the Saints* to a 12-bar blues solo and a high-speed pentatonic run. Hear them on acoustic, clean electric or overdriven electric, slow them down, loop them, then play them back to the mic note by note.
+21 riffs, solos, melodies and exercises in TAB, from *Ode to Joy* to a 12-bar blues solo and a high-speed pentatonic run. Hear them on acoustic, clean electric or overdriven electric, slow them down, loop them, then play them back to the mic note by note.
 
 </td>
 </tr>
@@ -79,11 +79,12 @@ Search for any song and Don't Fret finds a chord chart for the **whole song** (v
 <td width="50%" valign="top">
 
 ### 🎯 Build real skills
+- **Guitar 101:** 15 short lessons for complete beginners (holding and tuning the guitar, the strings, fretting, TAB, chord diagrams, your first eight chords, strumming, changing chords) that listen through the mic as you play each step
 - **Chord Library:** 91 shapes from first chords to jazz voicings
 - **Chord Trainer:** chords flash up and you play them; your weak ones come back more often
 - **1-Minute Changes** and a **Strum Trainer** for rhythm
 - **Tuner & chord detector**
-- XP, levels, streaks, a daily challenge and a learning path for your level
+- XP, levels, streaks, a daily challenge and a learning path for your level (the Brand New path is a 31-step course from your first note to your first real song)
 
 </td>
 <td width="50%" valign="top">

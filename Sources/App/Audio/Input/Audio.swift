@@ -339,6 +339,9 @@ final class AudioEngine {
     @ObservationIgnored private var pendingCount = 0
     @ObservationIgnored private var pitchHistory: [Double] = []
     @ObservationIgnored private var configObserver: NSObjectProtocol?
+    /// Whether we've put a tap on the input. Touching `engine.inputNode` before then creates the input,
+    /// which waits on the microphone permission prompt and would freeze the app while it's showing.
+    @ObservationIgnored private var tapInstalled = false
 
     // calibration & self-sound filtering (shared with the tap thread)
     private let lock = NSLock()
@@ -478,6 +481,7 @@ final class AudioEngine {
         input.installTap(onBus: 0, bufferSize: 1024, format: fmt) { [weak self] buf, when in
             self?.process(buf, when: when)
         }
+        tapInstalled = true
         do {
             engine.prepare()
             try engine.start()
@@ -490,7 +494,7 @@ final class AudioEngine {
     }
 
     private func stopEngine() {
-        engine.inputNode.removeTap(onBus: 0)
+        if tapInstalled { engine.inputNode.removeTap(onBus: 0); tapInstalled = false }
         if engine.isRunning { engine.stop() }
         isListening = false
         level = 0

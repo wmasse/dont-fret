@@ -93,7 +93,7 @@ struct SidebarView: View {
     var body: some View {
         List(selection: selection) {
             Section("Play") { row(.home); row(.songs); row(.library); row(.studio) }
-            Section("Learn") { row(.riffs); row(.chords); row(.strum); row(.trainer); row(.changes) }
+            Section("Learn") { row(.lessons); row(.riffs); row(.chords); row(.strum); row(.trainer); row(.changes) }
             Section("Tools") { row(.tuner); row(.progress); row(.settings) }
         }
         .listStyle(.sidebar)
@@ -159,6 +159,7 @@ struct DetailView: View {
                         .navigationDestination(for: Song.self) { SongDetailView(song: $0) }
                 }
             case .library: MySongsPage()
+            case .lessons: Guitar101View()
             case .riffs: RiffLibraryView()
             case .studio: StudioView()
             case .chords: ChordLibraryView()

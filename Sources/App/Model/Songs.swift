@@ -372,6 +372,8 @@ enum SongCatalog {
         // ——— Lessons / exercises ———
         s("First Steps: Em to Am", lessons, "Exercise", bpm: 66, strum: "D-D-D-D-", [("Warm-up", "Em Em Am Am", 4)]),
         s("Two-Chord Rock", lessons, "Exercise", bpm: 80, strum: "D-D-D-D-", [("Groove", "E E A A", 3), ("Turn", "E A E E", 1)]),
+        s("A to D Groove", lessons, "Exercise", bpm: 72, strum: "D-D-D-D-", [("Groove", "A A D D", 3), ("Turn", "A D A A", 1)]),
+        s("G and Em Ballad", lessons, "Exercise", bpm: 70, strum: "D-D-D-D-", [("Verse", "G G Em Em", 3), ("Turn", "C C G G", 1)]),
         s("Campfire Trio", lessons, "Exercise", bpm: 80, [("Verse", "G C D G", 3), ("Ending", "C D G G", 1)]),
         s("Minor Mood", lessons, "Exercise", bpm: 76, strum: "D---D-DU", [("A", "Am Dm E Am", 2), ("B", "Dm Am E E", 2)]),
         s("Sevenths Workout", lessons, "Exercise", bpm: 84, [("A", "A7 D7 E7 A7", 2), ("B", "E7 A7 B7 E7", 2), ("C", "G7 C7 D7 G7", 1)]),

@@ -39,13 +39,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 enum SidebarItem: String, CaseIterable, Identifiable, Hashable {
-    case home, songs, library, studio, riffs, chords, strum, trainer, changes, tuner, progress, settings
+    case home, songs, library, studio, lessons, riffs, chords, strum, trainer, changes, tuner, progress, settings
     var id: String { rawValue }
     var title: String {
         switch self {
         case .home: return "Home"
         case .songs: return "Songs"
         case .library: return "My Songs"
+        case .lessons: return "Guitar 101"
         case .riffs: return "Riffs & Solos"
         case .studio: return "Studio"
         case .chords: return "Chord Library"
@@ -62,6 +63,7 @@ enum SidebarItem: String, CaseIterable, Identifiable, Hashable {
         case .home: return "house.fill"
         case .songs: return "music.note.list"
         case .library: return "heart.fill"
+        case .lessons: return "graduationcap.fill"
         case .riffs: return "bolt.horizontal.fill"
         case .studio: return "record.circle"
         case .chords: return "square.grid.3x3.fill"
@@ -126,6 +128,8 @@ final class AppState {
     var strumPreset: String? = nil
     var strumChordPreset: String? = nil
     var changesPreset: (String, String)? = nil
+    var lessonPreset: String? = nil
+    var riffPreset: String? = nil
     var songPath: [Song] = []
     var libraryPath: [Song] = []
     var inputMode: InputMode = .mic

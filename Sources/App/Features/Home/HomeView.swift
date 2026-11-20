@@ -35,11 +35,13 @@ struct HomeView: View {
 
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .top, spacing: 18) {
-                    if let next = recs.first { heroCard(next).frame(minWidth: 520) }
+                    if let step = pathHeroStep { pathHero(step).frame(minWidth: 520) }
+                    else if let next = recs.first { heroCard(next).frame(minWidth: 520) }
                     goalCard.frame(width: 300)
                 }
                 VStack(spacing: 18) {
-                    if let next = recs.first { heroCard(next) }
+                    if let step = pathHeroStep { pathHero(step) }
+                    else if let next = recs.first { heroCard(next) }
                     goalCard
                 }
             }
@@ -84,6 +86,42 @@ struct HomeView: View {
 
             chordOfDayCard
         }
+    }
+
+    /// A brand-new player's big card follows their path rather than a song pick.
+    private var pathHeroStep: PathStep? { progress.skill == .brandNew ? progress.nextPathStep : nil }
+
+    private func pathHero(_ step: PathStep) -> some View {
+        let steps = progress.skill.path
+        let n = (steps.firstIndex(of: step) ?? 0) + 1
+        let lesson: Lesson? = { if case .lesson(let id) = step.kind { return Lesson.named(id) }; return nil }()
+        return HStack(spacing: 24) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 26, style: .continuous).fill(Theme.accent.opacity(0.14))
+                Image(systemName: lesson?.icon ?? step.icon).font(.system(size: 64, weight: .semibold)).foregroundStyle(Theme.accent)
+            }
+            .frame(width: 170, height: 170)
+            VStack(alignment: .leading, spacing: 10) {
+                Text(n == 1 ? "Start here" : "Up next · step \(n) of \(steps.count)").font(Theme.font(12.5, .semibold)).foregroundStyle(Theme.accent)
+                Text(step.title).font(Theme.font(28, .bold)).foregroundStyle(Theme.text).lineLimit(2)
+                Text(lesson?.summary ?? step.detail).font(Theme.font(15)).foregroundStyle(Theme.textDim).fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 8) {
+                    if let u = step.unit { Pill(icon: "map.fill", text: u) }
+                    if let lesson { Pill(icon: "clock", text: "\(lesson.minutes) min") }
+                }
+                Spacer(minLength: 4)
+                HStack(spacing: 10) {
+                    Button { app.go(to: step) } label: { Label(lesson != nil ? "Start lesson" : "Let's go", systemImage: "play.fill") }
+                        .buttonStyle(PrimaryButtonStyle(large: true))
+                    Button("All lessons") { app.selection = .lessons }.buttonStyle(SecondaryButtonStyle(large: true))
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, minHeight: 230, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Theme.surface))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Theme.stroke))
     }
 
     private func heroCard(_ song: Song) -> some View {
@@ -216,50 +254,57 @@ struct HomeView: View {
     private var pathSection: some View {
         let steps = progress.skill.path
         let done = steps.filter { progress.isComplete($0) }.count
+        let next = progress.nextPathStep
         return VStack(alignment: .leading, spacing: 14) {
             SectionHeader(title: "Your \(progress.skill.title) path", subtitle: "\(done) of \(steps.count) milestones complete") {
                 ProgressView(value: Double(done), total: Double(steps.count)).frame(width: 160).tint(Theme.accent)
             }
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 12) {
-                    ForEach(Array(steps.enumerated()), id: \.element.id) { i, step in
-                        let complete = progress.isComplete(step)
-                        Button { go(step) } label: {
-                            VStack(alignment: .leading, spacing: 10) {
-                                HStack {
-                                    ZStack {
-                                        Circle().fill(complete ? AnyShapeStyle(Theme.success) : AnyShapeStyle(Theme.surface3))
-                                        if complete { Image(systemName: "checkmark").font(.system(size: 12, weight: .heavy)).foregroundStyle(.white) }
-                                        else { Text("\(i + 1)").font(Theme.font(12, .bold)).foregroundStyle(Theme.textDim) }
-                                    }
-                                    .frame(width: 28, height: 28)
-                                    Spacer()
-                                    Image(systemName: step.icon).foregroundStyle(Theme.textFaint)
-                                }
-                                Text(step.title).font(Theme.font(14, .semibold)).foregroundStyle(Theme.text).lineLimit(2)
-                                Text(step.detail).font(Theme.font(12)).foregroundStyle(Theme.textDim).lineLimit(3)
-                                Spacer(minLength: 0)
-                            }
-                            .padding(16)
-                            .frame(width: 200, height: 150, alignment: .topLeading)
-                            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.surface))
-                            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(complete ? Theme.success.opacity(0.4) : Theme.stroke))
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 12) {
+                        ForEach(Array(steps.enumerated()), id: \.element.id) { i, step in
+                            pathCard(step, number: i + 1, isNext: step == next)
+                                .id(step.id)
                         }
-                        .buttonStyle(.plain)
                     }
+                    .padding(.vertical, 2)
                 }
-                .padding(.vertical, 2)
+                .onAppear {
+                    if let next, next != steps.first { proxy.scrollTo(next.id, anchor: .leading) }
+                }
             }
         }
     }
 
-    private func go(_ step: PathStep) {
-        switch step.kind {
-        case .chords(let c): app.practice(chords: c)
-        case .song(let t): if let s = progress.song(titled: t) { app.openSong(s) }
-        case .strum(let id): app.strumPreset = id; app.selection = .strum
-        case .tune: app.selection = .tuner
+    private func pathCard(_ step: PathStep, number: Int, isNext: Bool) -> some View {
+        let complete = progress.isComplete(step)
+        return Button { app.go(to: step) } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    ZStack {
+                        Circle().fill(complete ? AnyShapeStyle(Theme.success) : (isNext ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Theme.surface3)))
+                        if complete { Image(systemName: "checkmark").font(.system(size: 12, weight: .heavy)).foregroundStyle(.white) }
+                        else { Text("\(number)").font(Theme.font(12, .bold)).foregroundStyle(isNext ? Theme.onAccent : Theme.textDim) }
+                    }
+                    .frame(width: 28, height: 28)
+                    if isNext { Text("Next").font(Theme.font(11.5, .bold)).foregroundStyle(Theme.accent) }
+                    Spacer()
+                    Image(systemName: step.icon).foregroundStyle(isNext ? Theme.accent : Theme.textFaint)
+                }
+                if let u = step.unit {
+                    Text(u.uppercased()).font(Theme.font(10, .bold)).tracking(0.6).foregroundStyle(Theme.textFaint).lineLimit(1)
+                }
+                Text(step.title).font(Theme.font(14, .semibold)).foregroundStyle(Theme.text).lineLimit(2)
+                Text(step.detail).font(Theme.font(12)).foregroundStyle(Theme.textDim).lineLimit(3)
+                Spacer(minLength: 0)
+            }
+            .padding(16)
+            .frame(width: 200, height: 164, alignment: .topLeading)
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.surface))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(complete ? Theme.success.opacity(0.4) : (isNext ? Theme.accent : Theme.stroke), lineWidth: isNext ? 1.5 : 1))
         }
+        .buttonStyle(.plain)
     }
 
     private func quickTile(_ title: String, _ sub: String, _ icon: String, _ tint: Color, action: @escaping () -> Void) -> some View {
