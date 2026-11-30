@@ -112,6 +112,11 @@ struct LyricsCard: View {
                     HearChordsButton(player: player, song: song, tempo: tempo, label: "Sing Along")
                 }
             }
+            if lines.contains(where: { $0.parts != nil }) {
+                if song.melodyFromScore { MelodyMixControls(player: player) }
+                ChordLyricSheet(player: player, song: song, height: 340)
+                    .background(RoundedRectangle(cornerRadius: 12).fill(Theme.surface2))
+            } else {
             TimelineView(.animation(minimumInterval: 1.0 / 10, paused: !player.playing)) { ctx in
                 let cur = player.beat(at: ctx.date).flatMap { Lyrics.current(lines, at: $0) }
                 ScrollViewReader { proxy in
@@ -140,6 +145,7 @@ struct LyricsCard: View {
                     }
                 }
             }
+            }
             Text(footnote).font(Theme.font(11)).foregroundStyle(song.lyricsHeard ? Theme.textDim : Theme.textFaint)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -151,6 +157,7 @@ struct LyricsCard: View {
         switch song.lyricsSource {
         case "heard": return "Written down from the words heard sung in the recording, on your Mac. Some may be misheard: tap Fix Words to correct them."
         case "edited": return "Written down from the recording and corrected by you."
+        case "score": return "Lyrics and melody from the song's Songsterr vocal transcription, by its contributors. Each chord sits over the syllable it changes on."
         default: return "Time-synced lyrics from LRCLIB, a free community lyrics database, lined up with the recording automatically."
         }
     }
@@ -210,7 +217,8 @@ struct LyricsFixSheet: View {
         var changed = false
         for i in lines.indices {
             let t = texts[i].trimmingCharacters(in: .whitespaces)
-            if t != lines[i].text { lines[i].text = t; changed = true }
+            // the syllable timings belong to the old words: a changed line is shown as a whole
+            if t != lines[i].text { lines[i].text = t; lines[i].parts = nil; changed = true }
         }
         if changed {
             s.lyrics = lines
@@ -227,5 +235,205 @@ extension MelodyStrip {
         let bar = Int(beat) / max(1, meter) + 1
         let b = Int(beat) % max(1, meter) + 1
         return b == 1 ? "\(bar)" : "\(bar).\(b)"
+    }
+}
+
+/// The lyrics with each chord written over the syllable it changes on, like a songbook, and the
+/// parts with no words as rows of chords. While the song plays, the line being sung lights up
+/// syllable by syllable and the chord playing now is marked.
+struct ChordLyricSheet: View {
+    var player: ProgressionPlayer
+    var song: Song
+    var height: CGFloat = 300
+
+    struct Cell: Hashable { var chord: String?; var text: String; var start: Double }
+    struct Row: Hashable {
+        var start: Double
+        var section: String?
+        /// Words of the line, each a run of syllables (nil: a row of chords with no words).
+        var words: [[Cell]]?
+        var chords: [(beat: Double, name: String)] = []
+        static func == (a: Row, b: Row) -> Bool { a.start == b.start && a.words == b.words && a.chords.map(\.name) == b.chords.map(\.name) }
+        func hash(into h: inout Hasher) { h.combine(start); h.combine(words) }
+    }
+
+    /// Chord changes, then the lyric lines with the changes they own; the changes left over
+    /// between lines become rows of their own.
+    static func rows(_ song: Song) -> [Row] {
+        var changes: [(beat: Double, name: String, section: String)] = []
+        for e in song.events where !e.isNote {
+            if changes.last?.name != e.chord { changes.append((e.start, e.chord, e.section)) }
+        }
+        func section(at beat: Double) -> String? {
+            song.events.last { $0.start <= beat + 0.01 }.map { $0.section.components(separatedBy: " · ").first ?? $0.section }
+        }
+        func chord(at beat: Double) -> String? { changes.last { $0.beat <= beat + 0.01 }?.name }
+        let lines = (song.lyrics ?? []).filter { !$0.text.isEmpty }
+        var owned = Set<Int>()
+        var rows: [Row] = []
+        for (li, line) in lines.enumerated() {
+            let parts = line.parts ?? [LyricPart(start: line.start, text: line.text)]
+            // the line's chords: from a beat before its first syllable (a chord on the pickup), but not
+            // while the line before is still sounding, to just after it's sung
+            func lead(_ i: Int) -> Double {
+                guard i < lines.count else { return .infinity }
+                let prevEnd = i > 0 ? lines[i - 1].end : -Double.infinity
+                return max(lines[i].start - 1, min(prevEnd, lines[i].start))
+            }
+            let from = li == 0 ? line.start - 1 : lead(li), to = min(lead(li + 1), line.end + 0.5)
+            let mine = changes.indices.filter { changes[$0].beat >= from - 0.01 && changes[$0].beat < to && !owned.contains($0) }
+            owned.formUnion(mine)
+            var cells = parts.map { Cell(chord: nil, text: $0.text, start: $0.start) }
+            for i in mine {
+                let c = changes[i]
+                let k = cells.lastIndex { $0.start <= c.beat + 0.25 } ?? 0
+                cells[k].chord = cells[k].chord.map { $0 + " " + c.name } ?? c.name
+            }
+            // say which chord the line starts on, even when it carries over from before
+            if cells[0].chord == nil, let carried = chord(at: cells[0].start),
+               cells.first(where: { $0.chord != nil })?.chord?.split(separator: " ").first.map(String.init) != carried {
+                cells[0].chord = carried
+            }
+            var words: [[Cell]] = []
+            var cur: [Cell] = []
+            for c in cells {
+                cur.append(c)
+                if c.text.hasSuffix(" ") { words.append(cur); cur = [] }
+            }
+            if !cur.isEmpty { words.append(cur) }
+            rows.append(Row(start: line.start, section: section(at: line.start), words: words))
+        }
+        // chords nobody sings over: grouped between the lines
+        let free = changes.indices.filter { !owned.contains($0) }
+        var group: [Int] = []
+        func flushGroup() {
+            guard let f = group.first else { return }
+            rows.append(Row(start: changes[f].beat, section: section(at: changes[f].beat), words: nil,
+                            chords: group.map { (changes[$0].beat, changes[$0].name) }))
+            group = []
+        }
+        for i in free {
+            if let last = group.last, lines.contains(where: { $0.start > changes[last].beat && $0.start <= changes[i].beat }) { flushGroup() }
+            group.append(i)
+        }
+        flushGroup()
+        rows.sort { $0.start < $1.start }
+        // a section heading only where the section changes
+        var lastSection: String?
+        for i in rows.indices {
+            if rows[i].section == lastSection { rows[i].section = nil } else { lastSection = rows[i].section }
+        }
+        return rows
+    }
+
+    var body: some View {
+        let rows = Self.rows(song)
+        TimelineView(.animation(minimumInterval: 1.0 / 20, paused: !player.playing)) { ctx in
+            let beat = player.beat(at: ctx.date)
+            let cur = beat.flatMap { b in rows.lastIndex { $0.start <= b + 0.05 } }
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        ForEach(rows.indices, id: \.self) { i in
+                            VStack(alignment: .leading, spacing: 4) {
+                                if let s = rows[i].section {
+                                    Text(s.uppercased()).font(Theme.font(10, .heavy)).tracking(1.1).foregroundStyle(Theme.textFaint)
+                                        .padding(.top, i == 0 ? 0 : 6)
+                                }
+                                row(rows[i], beat: i == cur ? beat : nil)
+                            }
+                            .id(i)
+                        }
+                    }
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(height: height)
+                .onChange(of: cur) { _, c in
+                    guard let c else { return }
+                    withAnimation(.easeInOut(duration: 0.35)) { proxy.scrollTo(c, anchor: UnitPoint(x: 0, y: 0.3)) }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func row(_ r: Row, beat: Double?) -> some View {
+        let now = beat.flatMap { b in (r.words?.flatMap { $0 }.filter { $0.chord != nil && $0.start <= b + 0.25 }.last?.start) }
+        if let words = r.words {
+            FlowLayout(spacing: 0, lineSpacing: 6) {
+                ForEach(words.indices, id: \.self) { w in
+                    HStack(alignment: .bottom, spacing: 0) {
+                        ForEach(words[w].indices, id: \.self) { k in
+                            let c = words[w][k]
+                            let sung = beat.map { c.start <= $0 + 0.02 } ?? false
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(c.chord ?? " ")
+                                    .font(.system(size: 13, weight: .bold, design: .rounded))
+                                    .foregroundStyle(c.chord != nil && c.start == now ? Theme.text : Theme.accent)
+                                    .padding(.horizontal, c.chord != nil && c.start == now ? 4 : 0)
+                                    .background(Capsule().fill(c.chord != nil && c.start == now ? Theme.accent.opacity(0.35) : .clear))
+                                    .padding(.trailing, c.chord == nil ? 0 : 6)
+                                Text(c.text)
+                                    .font(Theme.font(15, beat != nil ? .semibold : .regular))
+                                    .foregroundStyle(sung ? Theme.accent : (beat != nil ? Theme.text : Theme.textDim))
+                            }
+                            .fixedSize()
+                        }
+                    }
+                }
+            }
+        } else {
+            HStack(spacing: 10) {
+                ForEach(r.chords.indices, id: \.self) { i in
+                    let on = beat.map { b in r.chords[i].beat <= b + 0.02 && (i + 1 == r.chords.count || r.chords[i + 1].beat > b + 0.02) } ?? false
+                    Text(r.chords[i].name)
+                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                        .foregroundStyle(on ? Theme.text : Theme.accent)
+                        .padding(.horizontal, 7).padding(.vertical, 3)
+                        .background(Capsule().fill(on ? Theme.accent.opacity(0.35) : Theme.surface2))
+                }
+                Text("♪").font(Theme.font(13)).foregroundStyle(Theme.textFaint)
+            }
+        }
+    }
+}
+
+/// What "Hear Our Version" plays when the song has a transcribed melody: the tune, the chords or
+/// both, and which instrument plays the tune. Changing anything stops playback so the next play uses it.
+struct MelodyMixControls: View {
+    @Bindable var player: ProgressionPlayer
+    @State private var sound = MelodyVoice.Sound.chosen
+
+    private enum Mix: String, CaseIterable, Identifiable {
+        case both = "Melody + Chords", melody = "Melody Only", chords = "Chords Only"
+        var id: String { rawValue }
+    }
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Picker("", selection: Binding<Mix>(
+                get: { !player.melodyOn ? .chords : (player.chordsOn ? .both : .melody) },
+                set: { m in
+                    player.stop()
+                    player.melodyOn = m != .chords
+                    player.chordsOn = m != .melody
+                })) {
+                ForEach(Mix.allCases) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(maxWidth: 360)
+            Picker("Tune on", selection: $sound) {
+                ForEach(MelodyVoice.Sound.allCases) { Text($0.name).tag($0) }
+            }
+            .frame(maxWidth: 200)
+            .onChange(of: sound) { _, s in
+                player.stop()
+                MelodyVoice.Sound.chosen = s
+                MelodyVoice.shared.prepare(s)
+            }
+            Spacer(minLength: 0)
+        }
+        .font(Theme.font(12))
     }
 }

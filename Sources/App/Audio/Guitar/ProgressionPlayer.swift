@@ -12,6 +12,8 @@ final class ProgressionPlayer {
     private(set) var position: (section: Int, token: Int)?
     /// Play the song's melody (when it has one) on top of the chords.
     var melodyOn = true
+    /// Strum the chords (off: the melody on its own, chords still lighting up as they go by).
+    var chordsOn = true
     /// Index into `song.melody` of the melody note sounding now.
     private(set) var melodyNote: Int?
     /// Song beat playback started from, when it started, and seconds per beat — so views can work out
@@ -41,8 +43,13 @@ final class ProgressionPlayer {
         beatSeconds = beat
         startedAt = Date()
         playing = true
-        if melodyOn, MelodyExtractor.enabled, let melody = song.melody, !melody.isEmpty {
-            playMelody(melody, from: events[min(start, events.count - 1)].start, beat: beat, capo: capo)
+        let chordsOn = self.chordsOn || !(melodyOn && song.playableMelody != nil)
+        if melodyOn, let melody = song.playableMelody {
+            if song.melodyFromScore {
+                playVoiceMelody(melody, from: events[min(start, events.count - 1)].start, beat: beat, capo: capo)
+            } else {
+                playMelody(melody, from: events[min(start, events.count - 1)].start, beat: beat, capo: capo)
+            }
         }
         task = Task { [weak self] in
             let clock = ContinuousClock()
@@ -56,6 +63,7 @@ final class ProgressionPlayer {
                 if Task.isCancelled { return }
                 self?.current = i
                 self?.position = positions.indices.contains(i) ? positions[i] : nil
+                if !chordsOn { continue }
                 if e.isNote {
                     if let m = e.noteMidi { GuitarSynth.shared.pluck(midi: m + capo, seconds: min(2.4, e.beats * beat + 0.4)) }
                     continue
@@ -185,15 +193,52 @@ final class ProgressionPlayer {
         }
     }
 
+    /// The melody of a vocal transcription, on a clear instrument (`MelodyVoice`) an octave or so
+    /// above the guitar, with the chords stepping back so every note can be heard.
+    private func playVoiceMelody(_ melody: [MelodyNote], from offset: Double, beat: Double, capo: Int) {
+        let voice = MelodyVoice.shared
+        voice.prepare()
+        voice.volume = 1
+        chordVolume = GuitarSynth.shared.volume
+        GuitarSynth.shared.volume = (chordVolume ?? 0.9) * 0.5
+        let octave = MelodyVoice.octaveShift(melody)
+        // note on/off times in seconds; each note lets go just before the next so repeated notes are heard
+        var cues: [(at: Double, on: Bool, midi: Int, index: Int)] = []
+        for (i, n) in melody.enumerated() where n.end > offset + 0.01 && n.start >= offset - 0.01 {
+            let at = (n.start - offset) * beat
+            let length = max(0.08, n.beats * beat - min(0.06, n.beats * beat * 0.15))
+            let midi = n.midi + capo + octave
+            cues.append((at, true, midi, i))
+            cues.append((at + length, false, midi, i))
+        }
+        cues.sort { $0.at != $1.at ? $0.at < $1.at : (!$0.on && $1.on) }
+        melodyTask = Task { [weak self] in
+            let clock = ContinuousClock()
+            let t0 = clock.now
+            for c in cues {
+                try? await clock.sleep(until: t0 + .milliseconds(Int(c.at * 1000)))
+                if Task.isCancelled { voice.silence(); return }
+                if c.on {
+                    self?.melodyNote = c.index
+                    voice.noteOn(c.midi, velocity: melody[c.index].beats >= 1 ? 100 : 90)
+                } else {
+                    voice.noteOff(c.midi)
+                }
+            }
+            self?.melodyNote = nil
+        }
+    }
+
     func stop() {
         if task != nil { GuitarSynth.shared.silence() }
-        if melodyTask != nil { GuitarSynth.melody.silence() }
+        if melodyTask != nil { GuitarSynth.melody.silence(); MelodyVoice.shared.silence() }
         task?.cancel()
         task = nil
         finish()
     }
 
     private func finish() {
+        if melodyTask != nil { MelodyVoice.shared.silence() }
         melodyTask?.cancel()
         melodyTask = nil
         if let v = chordVolume { GuitarSynth.shared.volume = v; chordVolume = nil }
