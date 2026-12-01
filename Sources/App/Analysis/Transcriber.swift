@@ -148,6 +148,9 @@ enum Transcriber {
             beats.append((normalize(t), normalize(ba), r / max(1, cnt)))
         }
 
+        // repeated parts share their evidence
+        if shareRepeats { beats = shareRepeated(beats) }
+
         // 3. key
         var total = [Float](repeating: 0, count: 12)
         for b in beats { for i in 0..<12 { total[i] += b.treble[i] + 0.5 * b.bass[i] } }
@@ -405,10 +408,19 @@ enum Transcriber {
         let kMin = max(2, Int(38 / binHz)), kMax = min(half - 2, Int(1800 / binHz))
         var re = [Float](repeating: 0, count: half), im = re, mags = re, w = window
         var out: [[Peak]] = []
+        // the spectrum of every frame over the bins we look at, so drums can be told from notes
+        let lo = kMin - 1, width = kMax - kMin + 3
+        var spec: [[Float]] = []
         var start = 0
         while start + n <= x.count {
             x.withUnsafeBufferPointer { p in vDSP_vmul(p.baseAddress! + start, 1, window, 1, &w, 1, vDSP_Length(n)) }
             fft(&w, &re, &im, &mags, setup: setup, log2n: log2n)
+            spec.append(Array(mags[lo..<(lo + width)]))
+            start += hop
+        }
+        if harmonicOnly { spec = harmonic(spec) }
+        for frame in spec {
+            for k in 0..<width { mags[lo + k] = frame[k] }
             var mx: Float = 0
             mags.withUnsafeBufferPointer { p in vDSP_maxv(p.baseAddress! + kMin, 1, &mx, vDSP_Length(kMax - kMin)) }
             var peaks: [Peak] = []
@@ -425,7 +437,48 @@ enum Transcriber {
                 }
             }
             out.append(peaks)
-            start += hop
+        }
+        return out
+    }
+
+    /// Analysis switches (on by default; the self-test turns them off one at a time to measure them).
+    static var harmonicOnly = ProcessInfo.processInfo.environment["CHORD_HPSS"] != nil
+    static var whiten = ProcessInfo.processInfo.environment["CHORD_NO_WHITEN"] == nil
+    static var shareRepeats = ProcessInfo.processInfo.environment["CHORD_NO_REPEATS"] == nil
+
+    /// Harmonic–percussive separation (Fitzgerald 2010): a note holds its pitch over time, a drum
+    /// hit spreads across frequencies for a moment. Median-filter each bin over time and each frame
+    /// over frequency, and keep each bin in proportion to how much more it looks like a note
+    /// (a soft mask, H² / (H² + P²)).
+    static func harmonic(_ spec: [[Float]]) -> [[Float]] {
+        guard spec.count > 4, let width = spec.first?.count, width > 4 else { return spec }
+        let frames = spec.count
+        let tHalf = 8, fHalf = 8
+        func median(_ v: inout [Float]) -> Float {
+            v.sort()
+            return v[v.count / 2]
+        }
+        var out = spec
+        var buf = [Float]()
+        buf.reserveCapacity(2 * max(tHalf, fHalf) + 1)
+        // along time, per bin
+        var H = [[Float]](repeating: [Float](repeating: 0, count: width), count: frames)
+        for k in 0..<width {
+            for t in 0..<frames {
+                buf.removeAll(keepingCapacity: true)
+                for u in max(0, t - tHalf)...min(frames - 1, t + tHalf) { buf.append(spec[u][k]) }
+                H[t][k] = median(&buf)
+            }
+        }
+        for t in 0..<frames {
+            let row = spec[t]
+            for k in 0..<width {
+                buf.removeAll(keepingCapacity: true)
+                for j in max(0, k - fHalf)...min(width - 1, k + fHalf) { buf.append(row[j]) }
+                let p = median(&buf), h = H[t][k]
+                let h2 = h * h, p2 = p * p
+                out[t][k] = row[k] * (h2 + p2 > 0 ? h2 / (h2 + p2) : 0)
+            }
         }
         return out
     }
@@ -441,6 +494,7 @@ enum Transcriber {
     }
 
     static func chroma(of peaks: [Peak], tuning: Float) -> ([Float], [Float]) {
+        if whiten { return whitenedChroma(of: peaks, tuning: tuning) }
         var treble = [Float](repeating: 0, count: 12), bass = treble
         for p in peaks {
             let m = p.midi - tuning
@@ -453,6 +507,99 @@ enum Transcriber {
             if m >= 45 && m < 88 { treble[pc] += v * (m < 72 ? 1 : 0.6) }
         }
         return (treble, bass)
+    }
+
+    /// Chroma from a whitened note spectrum, as NNLS Chroma does (Mauch & Dixon 2010): the energy at
+    /// each semitone (MIDI 28–96) is measured against the spectrum around it (an octave and a half
+    /// either side: minus the local mean, over the local spread), so a loud register or a bright
+    /// instrument doesn't swamp the notes, and a note's overtones count for less than the note.
+    static func whitenedChroma(of peaks: [Peak], tuning: Float) -> ([Float], [Float]) {
+        let low = 28, count = 69
+        var semis = [Float](repeating: 0, count: count)
+        for p in peaks {
+            let m = p.midi - tuning
+            let r = m.rounded()
+            let close = max(0, 1 - abs(m - r) * 2.2)
+            let i = Int(r) - low
+            guard close > 0, i >= 0, i < count else { continue }
+            semis[i] += sqrt(p.mag) * close
+        }
+        // overtones: take part of each note's energy off its octave, twelfth and two octaves up
+        // (lowest notes first), so a strong root doesn't also vote for its fifth
+        var notes = semis
+        for i in 0..<count where notes[i] > 0 {
+            for (up, share) in [(12, Float(0.45)), (19, 0.3), (24, 0.2)] where i + up < count {
+                notes[i + up] = max(0, notes[i + up] - notes[i] * share)
+            }
+        }
+        var white = [Float](repeating: 0, count: count)
+        let half = 18
+        for i in 0..<count {
+            let a = max(0, i - half), b = min(count - 1, i + half)
+            var sum: Float = 0, sq: Float = 0
+            for j in a...b { sum += notes[j]; sq += notes[j] * notes[j] }
+            let n = Float(b - a + 1)
+            let mean = sum / n
+            let sd = sqrt(max(0, sq / n - mean * mean))
+            white[i] = sd > 1e-6 ? max(0, (notes[i] - mean) / sd) : 0
+        }
+        var treble = [Float](repeating: 0, count: 12), bass = treble
+        for i in 0..<count where white[i] > 0 {
+            let m = i + low
+            let pc = m % 12
+            if m < 55 { bass[pc] += white[i] }
+            if m >= 45 && m < 88 { treble[pc] += white[i] * (m < 72 ? 1 : 0.6) }
+        }
+        return (treble, bass)
+    }
+
+    /// Repeated parts share their evidence (Mauch, Noland & Dixon 2009; Cho & Bello 2011): each
+    /// beat's chroma is averaged with the beats that sound most like it, judged over the eight beats
+    /// from there (so a verse matches the other verses, not any beat that happens to share a chord).
+    static func shareRepeated(_ beats: [(treble: [Float], bass: [Float], rms: Float)]) -> [(treble: [Float], bass: [Float], rms: Float)] {
+        let n = beats.count, span = 8
+        guard n >= span * 3 else { return beats }
+        let feats: [[Float]] = beats.map { b in
+            let v = b.treble + b.bass.map { $0 * 0.5 }
+            let norm = sqrt(v.reduce(0) { $0 + $1 * $1 })
+            return norm > 0 ? v.map { $0 / norm } : v
+        }
+        func sim(_ i: Int, _ j: Int) -> Float {
+            var s: Float = 0, c: Float = 0
+            for d in 0..<span where i + d < n && j + d < n {
+                var dot: Float = 0
+                for k in 0..<24 { dot += feats[i + d][k] * feats[j + d][k] }
+                s += dot; c += 1
+            }
+            return c > 0 ? s / c : 0
+        }
+        // sequence similarity starting at each beat, then each beat takes the best few matches of
+        // any window that covers it (lined up by offset)
+        var out = beats
+        let keep = 4
+        for i in 0..<n {
+            var cands: [(Int, Float)] = []
+            for j in 0..<n where abs(j - i) >= span {
+                // windows covering i: starting at i - d, matched against j - d
+                var best: Float = 0
+                for d in stride(from: 0, to: span, by: 2) where i - d >= 0 && j - d >= 0 {
+                    best = max(best, sim(i - d, j - d))
+                }
+                if best > 0.82 { cands.append((j, best)) }
+            }
+            guard !cands.isEmpty else { continue }
+            cands.sort { $0.1 > $1.1 }
+            var t = beats[i].treble, b = beats[i].bass
+            var wsum: Float = 1
+            for (j, s) in cands.prefix(keep) {
+                let w = (s - 0.82) / 0.18
+                for k in 0..<12 { t[k] += beats[j].treble[k] * w; b[k] += beats[j].bass[k] * w }
+                wsum += w
+            }
+            out[i].treble = t.map { $0 / wsum }
+            out[i].bass = b.map { $0 / wsum }
+        }
+        return out
     }
 
     static func rmsFrames(_ x: [Float], n: Int, hop: Int) -> [Float] {

@@ -46,6 +46,12 @@ struct AddSongView: View {
     /// The song rebuilt from its vocal transcription (exact melody, syllable-timed lyrics, chords on
     /// the words they're sung on), when the matched chart's tab has one.
     @State private var scoreBuilt: VocalScores.Built?
+    /// The chart and vocal transcription found for the song even when the preview didn't fit them
+    /// (a 30-second preview can be ambiguous): the whole song, once heard, can still be lined up.
+    @State private var candidate: (chart: ChordChart, score: VocalScore)?
+    /// The vocal transcription lined up with the whole song as it played (chroma DTW), when it fits.
+    @State private var wholeScore: VocalScores.Built?
+    @State private var wholeSync: ScoreSync.Map?
     /// Time-synced lyrics from LRCLIB (nil: not looked up yet).
     @State private var lyricsFound: Lyrics.Lookup?
     /// Where the analysed recording starts in the full track, when the lyrics could be lined up with it.
@@ -324,7 +330,7 @@ struct AddSongView: View {
         lastTrack = t
         transcription = nil; failure = nil; step = 0; chartMatch = nil; chartLooked = false; levelChosen = false
         wholeAudio = nil; wholeFile = nil; wholeError = nil; listener.cancel()
-        lyricsFound = nil; lyricsOffset = nil; scoreBuilt = nil
+        lyricsFound = nil; lyricsOffset = nil; scoreBuilt = nil; candidate = nil; wholeScore = nil; wholeSync = nil
         guard let p = t.previewUrl.flatMap(URL.init(string:)) else {
             phase = .paste(t)
             return
@@ -349,8 +355,12 @@ struct AddSongView: View {
                 let match = chart.flatMap { ChordCharts.match($0, to: result, trackSeconds: seconds) }
                 // the chart fits: its tab's vocal line gives the exact tune and when each word is sung
                 var built: VocalScores.Built?
-                if let c = chart, let m = match, m.quality != .poor, let score = await VocalScores.fetch(songId: c.songId) {
-                    built = VocalScores.build(score, chart: c, chartShift: m.shift, heard: result.heardMelody)
+                var scoreFound: (chart: ChordChart, score: VocalScore)?
+                if let c = chart, let score = await VocalScores.fetch(songId: c.songId) {
+                    scoreFound = (c, score)
+                    if let m = match, m.quality != .poor {
+                        built = VocalScores.build(score, chart: c, chartShift: m.shift, heard: result.heardMelody)
+                    }
                 }
                 let found = await lyrics
                 // the sung words: to line the lyrics up by what's sung, or to write them down when
@@ -362,6 +372,7 @@ struct AddSongView: View {
                     transcription = result
                     chartMatch = match
                     scoreBuilt = built
+                    candidate = scoreFound
                     chartLooked = true
                     lyricsFound = found
                     lyricsOffset = lyricsStart(in: result, whole: false, t)
@@ -456,7 +467,7 @@ struct AddSongView: View {
                                 Spacer(minLength: 0)
                             }
                             sourceCard(song)
-                            if wholeAudio != nil || usableChart == nil { levelPicker }
+                            if (wholeAudio != nil && wholeScore == nil) || (wholeAudio == nil && usableChart == nil) { levelPicker }
                             if wholeAudio == nil && usableChart == nil { wholeSongPanel(t) }
                             if tr.capo > 0 { capoChoice(tr) }
                             HStack(spacing: 16) {
@@ -637,6 +648,17 @@ struct AddSongView: View {
         // the vocal transcription: the exact tune, and the lyrics with the chords on their words
         if wholeAudio == nil, usableChart != nil, let built = scoreBuilt {
             return VocalScores.song(s, built: built, useCapo: useCapo)
+        }
+        // the whole song was heard and the vocal transcription lines up with it: its chords, tune
+        // and lyrics, at the tempo the recording actually went at
+        if wholeAudio != nil, let built = wholeScore {
+            var song = VocalScores.song(s, built: built, useCapo: useCapo)
+            if let map = wholeSync, let b0 = map.beats.first, let b1 = map.beats.last,
+               let t0 = map.times.first, let t1 = map.times.last, t1 - t0 > 20 {
+                song.bpm = max(40, min(220, Int((60 * (b1 - b0) / (t1 - t0)).rounded())))
+            }
+            song.note = "Chords, melody and lyrics from the song's Songsterr chord chart and vocal transcription, lined up with the whole song as it played, at its tempo. Check it by ear and tap Edit to fix anything."
+            return song
         }
         let extended = wholeAudio == nil && usableChart == nil
         if case .synced(let lines)? = lyricsFound, let offset = lyricsOffset {
@@ -850,7 +872,7 @@ struct AddSongView: View {
                     Image(systemName: "music.note.list").font(.system(size: 18)).foregroundStyle(Theme.accent).frame(width: 24)
                     VStack(alignment: .leading, spacing: 3) {
                         Text("Get the whole song").font(Theme.font(14, .semibold)).foregroundStyle(Theme.text)
-                        Text("Play it on your Mac in Spotify, Music or YouTube and Don't Fret listens along" + (trackSeconds.map { " (about \(clock($0)))" } ?? "") + ". Or choose an audio file of the song.")
+                        Text("Play it on your Mac in Spotify, Music or YouTube and Don't Fret listens along" + (trackSeconds.map { " (about \(clock($0)))" } ?? "") + (candidate != nil ? ", then lines the chord chart, melody and lyrics up with what it heard" : "") + ". Or choose an audio file of the song.")
                             .font(Theme.font(12)).foregroundStyle(Theme.textDim).fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 0)
@@ -918,12 +940,25 @@ struct AddSongView: View {
         }
         wholeAudio = result
         lyricsOffset = lyricsStart(in: result, whole: true, t)
+        (wholeScore, wholeSync) = Self.lineUp(candidate, with: result, trackSeconds: t.trackTimeMillis.map { Double($0) / 1000 })
         wholeFromFile = fromFile
         wholeFile = file
         if transcription == nil { transcription = result }
         if !levelChosen { level = defaultLevel }
         useCapo = true
         if case .review = phase {} else { phase = .review(t) }
+    }
+
+    /// The chart and vocal transcription lined up with a whole recording: the chart's key from the
+    /// whole song, then the written song warped onto the recording's beats (`ScoreSync`). Kept only
+    /// when it clearly fits most of the song; a wrong song or another version doesn't.
+    static func lineUp(_ c: (chart: ChordChart, score: VocalScore)?, with tr: Transcription, trackSeconds: Double?) -> (VocalScores.Built?, ScoreSync.Map?) {
+        guard let c, let m = ChordCharts.match(c.chart, to: tr, trackSeconds: trackSeconds), m.quality != .poor,
+              let built = VocalScores.build(c.score, chart: c.chart, chartShift: m.shift, heard: tr.heardMelody),
+              let map = ScoreSync.align(sections: built.sections, beatsPerBar: built.beatsPerBar, bpm: built.bpm,
+                                        melody: built.melody, to: tr, partial: false),
+              map.fit >= ScoreSync.wholeSongFit, map.coverage >= 0.7 else { return (nil, nil) }
+        return (built, map)
     }
 
     /// Every section of the song with its chords, as they'll be played.

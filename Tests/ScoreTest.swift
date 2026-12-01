@@ -171,5 +171,88 @@ extension SelfTest {
         }
         print("Wrote \(out.path): \(b.melody.count) notes, \(b.bpm) BPM")
     }
+
+    /// The vocal transcription lined up with each bench preview by chroma DTW (`ScoreSync`), checked
+    /// against LRCLIB's line timings (placed in the preview by the sung words): when each sung line
+    /// starts in the recording. Then each transcription against another song's preview, to see how
+    /// well the fit tells the right recording from a wrong one.
+    ///   build/selftest --sync-bench
+    static func syncBench() {
+        let dir = URL(fileURLWithPath: "build/bench")
+        let slugs = ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [])
+            .filter { $0.hasSuffix(".track.json") }.map { String($0.dropLast(".track.json".count)) }.sorted()
+        struct Case { var slug: String; var tr: Transcription; var built: VocalScores.Built }
+        var cases: [Case] = []
+        var errors: [Double] = []
+        var rightFits: [Double] = []
+        for slug in slugs {
+            guard let data = try? Data(contentsOf: dir.appendingPathComponent(slug + ".track.json")),
+                  let t = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let title = t["trackName"] as? String, let artist = t["artistName"] as? String else { continue }
+            let audio = dir.appendingPathComponent(slug + ".m4a")
+            guard let tr = try? Transcriber.analyze(url: audio) else { continue }
+            let seconds = (t["trackTimeMillis"] as? Double).map { $0 / 1000 } ?? 240
+            guard let chart = sync({ await ChordCharts.find(title: title, artist: artist) }),
+                  let m = ChordCharts.match(chart, to: tr, trackSeconds: seconds), m.quality != .poor,
+                  let score = sync({ await VocalScores.fetch(songId: chart.songId) }),
+                  let b = VocalScores.build(score, chart: chart, chartShift: m.shift, heard: tr.heardMelody) else {
+                print("   \(slug): no vocal transcription to line up"); continue
+            }
+            cases.append(Case(slug: slug, tr: tr, built: b))
+            guard let map = ScoreSync.align(sections: b.sections, beatsPerBar: b.beatsPerBar, bpm: b.bpm, melody: b.melody, to: tr, partial: true) else {
+                print("   \(slug): no alignment"); continue
+            }
+            rightFits.append(map.fit)
+            // where the preview sits in the track, from the sung words against the timed lyrics
+            var line = String(format: "   %@: fit %.2f, %.0f%% of the song", slug, map.fit, 100 * map.coverage)
+            if let lrc = (try? String(contentsOf: dir.appendingPathComponent(slug + ".lrc"), encoding: .utf8)).map(Lyrics.parseLRC), !lrc.isEmpty {
+                let words = sync { await WordListener.words(url: audio, language: WordListener.language(of: lrc)) }
+                if let wa = Lyrics.alignWords(lrc, heard: words, recordingSeconds: tr.duration, range: 0...max(0, seconds - tr.duration)), wa.trustworthy {
+                    var errs: [Double] = []
+                    for l in b.lyrics {
+                        guard let at = map.time(atBeat: l.start), at > 0.5, at < tr.duration - 1 else { continue }
+                        let mine = VocalScores.norm(l.text)
+                        // the timed line with the same words nearest to where we put it
+                        let cands = lrc.filter { lcsRatio(VocalScores.norm($0.text), mine) >= 0.7 }
+                        guard let best = cands.min(by: { abs($0.time - wa.offset - at) < abs($1.time - wa.offset - at) }) else { continue }
+                        errs.append(at - (best.time - wa.offset))
+                    }
+                    if !errs.isEmpty {
+                        let abs = errs.map { Swift.abs($0) }.sorted()
+                        errors += abs
+                        line += String(format: " · %d sung lines: median error %.2f s, within 0.5 s %d/%d", errs.count, abs[abs.count / 2],
+                                       abs.filter { $0 <= 0.5 }.count, abs.count)
+                    }
+                } else { line += " · (preview not placed in the timed lyrics)" }
+            }
+            print(line)
+        }
+        // wrong recordings
+        var wrongFits: [Double] = []
+        for (k, c) in cases.enumerated() where cases.count > 1 {
+            let other = cases[(k + 1) % cases.count]
+            if let map = ScoreSync.align(sections: c.built.sections, beatsPerBar: c.built.beatsPerBar, bpm: c.built.bpm, melody: c.built.melody, to: other.tr, partial: true) {
+                wrongFits.append(map.fit)
+            }
+        }
+        let e = errors.sorted()
+        func med(_ v: [Double]) -> Double { let s = v.sorted(); return s.isEmpty ? 0 : s[s.count / 2] }
+        print(String(format: "\nSync: %d sung lines checked · median error %.2f s · within 0.5 s %.0f%% · within 1 s %.0f%%",
+                     e.count, med(e), 100 * Double(e.filter { $0 <= 0.5 }.count) / Double(max(1, e.count)), 100 * Double(e.filter { $0 <= 1 }.count) / Double(max(1, e.count))))
+        print(String(format: "Fit: right recording %@ · wrong recording %@",
+                     rightFits.sorted().map { String(format: "%.2f", $0) }.joined(separator: " "), wrongFits.sorted().map { String(format: "%.2f", $0) }.joined(separator: " ")))
+    }
+
+    /// Share of letters two normalised strings have in common, in order.
+    static func lcsRatio(_ a: String, _ b: String) -> Double {
+        let x = Array(a), y = Array(b)
+        guard !x.isEmpty, !y.isEmpty else { return 0 }
+        var prev = [Int](repeating: 0, count: y.count + 1), cur = prev
+        for i in 1...x.count {
+            for j in 1...y.count { cur[j] = x[i - 1] == y[j - 1] ? prev[j - 1] + 1 : max(prev[j], cur[j - 1]) }
+            prev = cur
+        }
+        return 2 * Double(prev[y.count]) / Double(x.count + y.count)
+    }
 }
 #endif

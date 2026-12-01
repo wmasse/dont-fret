@@ -64,6 +64,7 @@ struct SelfTest {
         if CommandLine.arguments.contains("--part-strums") { partStrumChecks(); return }
         if CommandLine.arguments.contains("--versions") { versionsBench(); return }
         if CommandLine.arguments.contains("--score-render") { scoreRender(); return }
+        if CommandLine.arguments.contains("--sync-bench") { syncBench(); return }
         if CommandLine.arguments.contains("--score-bench") { scoreBench(); return }
         if CommandLine.arguments.contains("--score") { scoreChecks(); return }
         var freeOK = 0, verifyOK = 0, total = 0, falseAccept = 0, falseTotal = 0
