@@ -9,9 +9,19 @@ struct LyricLine: Codable, Hashable {
     var beats: Double
     /// The words. Empty for an instrumental gap.
     var text: String
+    /// Each syllable and when it's sung, when known (lyrics from a vocal transcription): lets chords
+    /// sit over the exact syllable they change on. The texts joined make the line.
+    var parts: [LyricPart]? = nil
     var end: Double { start + beats }
 
-    enum CodingKeys: String, CodingKey { case start = "b", beats = "d", text = "t" }
+    enum CodingKeys: String, CodingKey { case start = "b", beats = "d", text = "t", parts = "p" }
+}
+
+/// A syllable of a lyric line (with its trailing space when it ends a word) and the song beat it's sung on.
+struct LyricPart: Codable, Hashable {
+    var start: Double
+    var text: String
+    enum CodingKeys: String, CodingKey { case start = "b", text = "t" }
 }
 
 /// A line of an LRC file: seconds from the start of the full track.

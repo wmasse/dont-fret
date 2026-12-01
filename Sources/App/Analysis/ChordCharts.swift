@@ -15,6 +15,9 @@ struct ChordChart: Hashable, Codable {
         var chords: [Chord]
         /// Length of the line's lyric (0 for chord-only lines).
         var textLength: Int
+        /// The line's lyric, so its chords can be put on the words they're written over in a vocal
+        /// transcription (`VocalScores.time`). Not stored with a song or shown.
+        var text: String? = nil
     }
     struct Section: Hashable, Codable { var name: String; var lines: [Line] }
 
@@ -152,17 +155,19 @@ enum ChordCharts {
             case "line":
                 var chords: [ChordChart.Chord] = []
                 var pos = 0
+                var words = ""
                 for part in it["line"] as? [[String: Any]] ?? [] {
                     if part["type"] as? String == "chord", let c = part["chord"] as? [String: Any], let n = chordName(c) {
                         chords.append(.init(name: n, pos: pos))
                     } else if let text = part["text"] as? String {
                         pos += text.count
+                        words += text
                     }
                 }
                 let lyric = pos
                 // skip blank lines and stray instructions with nothing to play
                 if chords.isEmpty && lyric < 3 { continue }
-                current.lines.append(.init(chords: chords, textLength: lyric))
+                current.lines.append(.init(chords: chords, textLength: lyric, text: words))
             default: break
             }
         }

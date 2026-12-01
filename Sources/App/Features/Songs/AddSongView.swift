@@ -43,6 +43,9 @@ struct AddSongView: View {
     @State private var wholeFile: URL?
     @State private var wholeError: String?
     @State private var listener = WholeSongListener()
+    /// The song rebuilt from its vocal transcription (exact melody, syllable-timed lyrics, chords on
+    /// the words they're sung on), when the matched chart's tab has one.
+    @State private var scoreBuilt: VocalScores.Built?
     /// Time-synced lyrics from LRCLIB (nil: not looked up yet).
     @State private var lyricsFound: Lyrics.Lookup?
     /// Where the analysed recording starts in the full track, when the lyrics could be lined up with it.
@@ -321,7 +324,7 @@ struct AddSongView: View {
         lastTrack = t
         transcription = nil; failure = nil; step = 0; chartMatch = nil; chartLooked = false; levelChosen = false
         wholeAudio = nil; wholeFile = nil; wholeError = nil; listener.cancel()
-        lyricsFound = nil; lyricsOffset = nil
+        lyricsFound = nil; lyricsOffset = nil; scoreBuilt = nil
         guard let p = t.previewUrl.flatMap(URL.init(string:)) else {
             phase = .paste(t)
             return
@@ -344,6 +347,11 @@ struct AddSongView: View {
                 async let lyrics = Lyrics.fetch(title: t.trackName, artist: t.artistName, duration: seconds)
                 let chart = await ChordCharts.find(title: t.trackName, artist: t.artistName)
                 let match = chart.flatMap { ChordCharts.match($0, to: result, trackSeconds: seconds) }
+                // the chart fits: its tab's vocal line gives the exact tune and when each word is sung
+                var built: VocalScores.Built?
+                if let c = chart, let m = match, m.quality != .poor, let score = await VocalScores.fetch(songId: c.songId) {
+                    built = VocalScores.build(score, chart: c, chartShift: m.shift, heard: result.heardMelody)
+                }
                 let found = await lyrics
                 // the sung words: to line the lyrics up by what's sung, or to write them down when
                 // there are no lyrics to line up
@@ -353,6 +361,7 @@ struct AddSongView: View {
                 await MainActor.run {
                     transcription = result
                     chartMatch = match
+                    scoreBuilt = built
                     chartLooked = true
                     lyricsFound = found
                     lyricsOffset = lyricsStart(in: result, whole: false, t)
@@ -390,7 +399,7 @@ struct AddSongView: View {
                     progressRow("Downloading the 30-second preview", done: step >= 1, active: step == 0)
                     progressRow("Finding the beat", done: step >= 2, active: step == 1)
                     progressRow("Listening for the chords", done: step >= 3, active: step == 2)
-                    progressRow(ChordCharts.enabled ? "Looking up a chord chart and the lyrics" : "Looking up the lyrics",
+                    progressRow(ChordCharts.enabled ? "Looking up a chord chart, the melody and the lyrics" : "Looking up the lyrics",
                                 done: step >= 5, active: step == 4)
                     progressRow("Choosing the easiest way to play it", done: step >= 5, active: false)
                 }
@@ -433,7 +442,7 @@ struct AddSongView: View {
                                     Text(t.trackName).font(Theme.font(22, .bold)).foregroundStyle(Theme.text).lineLimit(2)
                                     Text(t.artistName).font(Theme.font(14)).foregroundStyle(Theme.textDim)
                                     FlowLayout(spacing: 6) {
-                                        Pill(icon: "metronome.fill", text: "\(Int(tr.bpm.rounded())) BPM")
+                                        Pill(icon: "metronome.fill", text: "\(song.bpm) BPM")
                                         Pill(icon: "key.fill", text: tr.keyName)
                                         Pill(icon: "music.note", text: "\(tr.beatsPerBar)/4")
                                         DifficultyBadge(level: song.difficulty)
@@ -464,7 +473,8 @@ struct AddSongView: View {
                             }
                             .padding(14)
                             .background(RoundedRectangle(cornerRadius: 14).fill(Theme.surface2))
-                            if MelodyExtractor.enabled, let m = song.melody, !m.isEmpty {
+                            if song.melodyFromScore { MelodyMixControls(player: chordPlayer) }
+                            if !song.melodyFromScore, let m = song.playableMelody {
                                 VStack(alignment: .leading, spacing: 6) {
                                     HStack {
                                         Text("MELODY HEARD").font(Theme.font(10, .heavy)).tracking(1.2).foregroundStyle(Theme.textFaint)
@@ -624,6 +634,10 @@ struct AddSongView: View {
 
     private func builtSong(_ t: CatalogTrack, _ raw: Transcription) -> Song {
         var s = songWithoutLyrics(t, raw)
+        // the vocal transcription: the exact tune, and the lyrics with the chords on their words
+        if wholeAudio == nil, usableChart != nil, let built = scoreBuilt {
+            return VocalScores.song(s, built: built, useCapo: useCapo)
+        }
         let extended = wholeAudio == nil && usableChart == nil
         if case .synced(let lines)? = lyricsFound, let offset = lyricsOffset {
             s.lyrics = Lyrics.place(lines, offset: offset, transcription: effective(raw), song: s, extended: extended)
@@ -686,7 +700,19 @@ struct AddSongView: View {
 
     /// The lyrics, karaoke-style while "Hear Our Version" plays — or why there aren't any.
     @ViewBuilder private func lyricsCard(_ song: Song) -> some View {
-        if let lines = song.lyrics, !lines.isEmpty {
+        if song.lyricsSource == "score", let lines = song.lyrics, !lines.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("LYRICS & CHORDS").font(Theme.font(10, .heavy)).tracking(1.2).foregroundStyle(Theme.textFaint)
+                    Text("\(lines.count) lines · each chord over the word it changes on")
+                        .font(Theme.font(11)).foregroundStyle(Theme.textDim)
+                    Spacer()
+                    Text("melody & lyrics from the Songsterr vocal transcription").font(Theme.font(10)).foregroundStyle(Theme.textFaint)
+                }
+                ChordLyricSheet(player: chordPlayer, song: song, height: 320)
+                    .background(RoundedRectangle(cornerRadius: 12).fill(Theme.surface2))
+            }
+        } else if let lines = song.lyrics, !lines.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Text("LYRICS").font(Theme.font(10, .heavy)).tracking(1.2).foregroundStyle(Theme.textFaint)

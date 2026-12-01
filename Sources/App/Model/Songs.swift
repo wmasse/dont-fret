@@ -173,6 +173,15 @@ struct Song: Identifiable, Codable, Hashable {
     /// someone has corrected heard lyrics.
     var lyricsSource: String? = nil
     var lyricsHeard: Bool { lyricsSource == "heard" }
+    /// Where the melody came from: nil when it was picked out of the recording, "score" when it's a
+    /// human-made transcription of the vocal line (exact, so it always plays).
+    var melodySource: String? = nil
+    var melodyFromScore: Bool { melodySource == "score" }
+    /// The melody plays and shows when it's a transcription, or when picked-out melodies are turned on.
+    var playableMelody: [MelodyNote]? {
+        guard let m = melody, !m.isEmpty, melodyFromScore || MelodyExtractor.enabled else { return nil }
+        return m
+    }
 
     static let feelNames: [(String, String)] = [("strum", "Strummed"), ("boomchick", "Bass note + strum"), ("picked", "Fingerpicked"),
                                                 ("power", "Power chords"), ("reggae", "Reggae chops")]
@@ -331,6 +340,7 @@ extension Song {
         melody = c.v(.melody, nil)
         lyrics = c.v(.lyrics, nil)
         lyricsSource = c.v(.lyricsSource, nil)
+        melodySource = c.v(.melodySource, nil)
     }
 }
 
